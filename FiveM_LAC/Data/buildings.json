@@ -982,7 +982,8 @@
             ]
           ]
         ]
-      }
+      },
+      "description": "(AKA : 바다 낚시터)"
     },
     {
       "id": "building_000103",
@@ -1031,7 +1032,8 @@
             ]
           ]
         ]
-      }
+      },
+      "description": "(AKA : 호수 낚시터)"
     },
     {
       "id": "building_000104",
@@ -3161,7 +3163,7 @@
     {
       "id": "building_000156",
       "type": "content",
-      "name": "보스 (메이드)",
+      "name": "보스 (메이드 군단)",
       "postalCode": "5018",
       "geometry": {
         "type": "Polygon",
@@ -3917,6 +3919,7 @@
         {
           "id": "unit_000001",
           "houseNumber": "1번지",
+          "description": "- 입구 1 : 정면\n- 입구 2 : 측면",
           "entrances": [
             {
               "type": "Point",
@@ -3959,12 +3962,12 @@
                 ]
               ]
             ]
-          },
-          "description": "- 입구 1 : 정면\n- 입구 2 : 측면"
+          }
         },
         {
           "id": "unit_000002",
           "houseNumber": "2번지",
+          "description": "민트색 창문이 있는 회색 지붕 주택\n- 입구 1 : 정면\n- 입구 2 : 후면",
           "entrances": [
             {
               "type": "Point",
@@ -4011,8 +4014,7 @@
                 ]
               ]
             ]
-          },
-          "description": "민트색 창문이 있는 회색 지붕 주택\n- 입구 1 : 정면\n- 입구 2 : 후면"
+          }
         }
       ],
       "geometry": {
@@ -4050,37 +4052,6 @@
     {
       "id": "building_000175",
       "type": "burglary",
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [
-              0.5793342537841797,
-              0.347522060546875
-            ],
-            [
-              0.5712234434814453,
-              0.3432268195800781
-            ],
-            [
-              0.5734146704101563,
-              0.34078485514322915
-            ],
-            [
-              0.5777971243896485,
-              0.34047960961914064
-            ],
-            [
-              0.5793996635742188,
-              0.34645370117187496
-            ],
-            [
-              0.5793342537841797,
-              0.347522060546875
-            ]
-          ]
-        ]
-      },
       "postalCode": "7306",
       "isBurglaryTarget": true,
       "units": [
@@ -4228,6 +4199,7 @@
         {
           "id": "unit_000006",
           "houseNumber": "4번지",
+          "description": "- 입구 1 : 정면\n- 입구 2 : 큰 도로 쪽 측면",
           "entrances": [
             {
               "type": "Point",
@@ -4270,15 +4242,48 @@
                 ]
               ]
             ]
-          },
-          "description": "- 입구 1 : 정면\n- 입구 2 : 큰 도로 쪽 측면"
+          }
         }
-      ]
+      ],
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0.5793342537841797,
+              0.347522060546875
+            ],
+            [
+              0.5712234434814453,
+              0.3432268195800781
+            ],
+            [
+              0.5734146704101563,
+              0.34078485514322915
+            ],
+            [
+              0.5777971243896485,
+              0.34047960961914064
+            ],
+            [
+              0.5793996635742188,
+              0.34645370117187496
+            ],
+            [
+              0.5793342537841797,
+              0.347522060546875
+            ]
+          ]
+        ]
+      }
     },
     {
       "id": "building_000176",
       "type": "shop",
       "name": "주류점 (모닝우드점)",
+      "iconRef": "image_000019",
+      "postalCode": "7169",
+      "isBurglaryTarget": true,
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -4305,15 +4310,15 @@
             ]
           ]
         ]
-      },
-      "postalCode": "7169",
-      "iconRef": "image_000019",
-      "isBurglaryTarget": true
+      }
     },
     {
       "id": "building_000177",
       "type": "shop",
       "name": "주류점 (세뇨라점)",
+      "iconRef": "image_000019",
+      "postalCode": "4024",
+      "isBurglaryTarget": true,
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -4340,15 +4345,15 @@
             ]
           ]
         ]
-      },
-      "postalCode": "4024",
-      "iconRef": "image_000019",
-      "isBurglaryTarget": true
+      }
     },
     {
       "id": "building_000178",
       "type": "shop",
       "name": "주류점 (베스푸치점)",
+      "iconRef": "image_000019",
+      "postalCode": "8093",
+      "isBurglaryTarget": true,
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -4375,15 +4380,15 @@
             ]
           ]
         ]
-      },
-      "postalCode": "8093",
-      "iconRef": "image_000019",
-      "isBurglaryTarget": true
+      }
     },
     {
       "id": "building_000179",
       "type": "shop",
       "name": "주류점 (서해안고속도로점)",
+      "iconRef": "image_000019",
+      "postalCode": "5067",
+      "isBurglaryTarget": true,
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -4410,15 +4415,15 @@
             ]
           ]
         ]
-      },
-      "postalCode": "5067",
-      "iconRef": "image_000019",
-      "isBurglaryTarget": true
+      }
     },
     {
       "id": "building_000180",
       "type": "shop",
       "name": "주류점 (라메사점)",
+      "iconRef": "image_000019",
+      "postalCode": "7326",
+      "isBurglaryTarget": true,
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -4445,10 +4450,7 @@
             ]
           ]
         ]
-      },
-      "postalCode": "7326",
-      "iconRef": "image_000019",
-      "isBurglaryTarget": true
+      }
     }
   ]
 }

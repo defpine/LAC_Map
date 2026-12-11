@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Visibility } from "./MapCanvas";
 
 const filters = [
-  ["terrain", "지형"], ["building", "랜드마크"], ["zone", "구역"],
+  ["terrain", "지형"], ["building", "랜드마크"], ["systemCrime", "시스템 범죄 장소"], ["zone", "구역"],
   ["road", "도로"], ["name", "이름"], ["postalCode", "우편번호"],
 ] as const;
 

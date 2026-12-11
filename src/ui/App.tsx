@@ -11,6 +11,7 @@ import { PopupBanner } from "./PopupBanner";
 import { buildingDetails } from "../domain/buildingDetails";
 import { MapFilters } from "./MapFilters";
 import { supportsBuildingUnits } from "../domain/buildingUnits";
+import { isSystemCrimePlace } from "../domain/buildingVisibility";
 
 const MAX_HISTORY_ENTRIES = 100;
 type DetailKind = "institution" | "shop" | "npc" | "facility";
@@ -24,6 +25,7 @@ export function App() {
     road: true,
     name: true,
     postalCode: true,
+    systemCrime: true,
     building: { institution: true, shop: true, residence: true, burglary: true, landmark: true, terminal: true, content: true },
     marker: { institution: true, shop: true, npc: true, garage: true, landmark: true, content: true, terminal: true, gas_station: true },
   });
@@ -479,7 +481,7 @@ export function App() {
           <MapCanvas project={project} visible={visibility} selection={selection} focusTarget={searchFocus} onSelect={onSelect} drawKind={editorMode ? drawKind : null} onDrawn={createFeature} editorMode={editorMode} onGeometryEdited={updateGeometry} onEntranceMoved={updateEntrance} visibleEntranceUnit={visibleEntranceUnit} />
           <div className="map-search">
             <input aria-label="지도 검색" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="이름 · ID · 우편번호 검색" />
-            {searchQuery.trim() && <div className="search-results">{searchResults.length > 0 ? searchResults.map((result) => <button type="button" key={`${result.kind}-${result.feature.id}`} onClick={() => { setSelection(result); setSearchFocus(result); setSearchQuery(""); }}><strong>{result.feature.name || (editorMode ? result.feature.id : "이름 없음")}</strong><small>{kindLabel(result.kind, result.feature.type)}{editorMode ? ` · ${result.feature.id}` : ""}{result.kind === "building" && result.feature.postalCode ? ` · ${result.feature.postalCode}` : ""}</small></button>) : <p>일치하는 객체가 없습니다.</p>}</div>}
+            {searchQuery.trim() && <div className="search-results">{searchResults.length > 0 ? searchResults.map((result) => <button type="button" key={`${result.kind}-${result.feature.id}`} onClick={() => { if (result.kind === "building" && isSystemCrimePlace(result.feature)) setVisibility(current => ({ ...current, systemCrime: true })); setSelection(result); setSearchFocus(result); setSearchQuery(""); }}><strong>{result.feature.name || (editorMode ? result.feature.id : "이름 없음")}</strong><small>{kindLabel(result.kind, result.feature.type)}{editorMode ? ` · ${result.feature.id}` : ""}{result.kind === "building" && result.feature.postalCode ? ` · ${result.feature.postalCode}` : ""}</small></button>) : <p>일치하는 객체가 없습니다.</p>}</div>}
           </div>
           <MapLegend open={legendOpen} onToggle={() => setLegendOpen((open) => !open)} />
           {selection && <aside className="detail-card" role="dialog" aria-label="선택한 객체 정보">

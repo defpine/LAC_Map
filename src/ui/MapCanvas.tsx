@@ -4,6 +4,7 @@ import { buildingColors, markerColors, roadStyles, terrainColors, zoneColors } f
 import type { Building, MapMarker, MapProject, Road, Terrain, Zone } from "../domain/types";
 import { polygonLabelPoint } from "../domain/polygonLabelPoint";
 import { supportsBuildingUnits } from "../domain/buildingUnits";
+import { isSystemCrimePlace } from "../domain/buildingVisibility";
 
 export type SelectedFeature =
   | { kind: "terrain"; feature: Terrain }
@@ -18,6 +19,7 @@ export type Visibility = {
   road: boolean;
   name: boolean;
   postalCode: boolean;
+  systemCrime: boolean;
   building: Record<Building["type"], boolean>;
   marker: Record<MapMarker["type"], boolean>;
 };
@@ -245,7 +247,7 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
     }
     if (visible.building) {
       project.buildings.forEach((feature) => {
-        if (!visible.building[feature.type]) return;
+        if (!(isSystemCrimePlace(feature) ? visible.systemCrime : visible.building[feature.type])) return;
         const color = feature.color ?? buildingColors[feature.type];
         const selected = isSelected("building", feature.id);
         const buildingLayer = L.polygon(polygonPositions(feature.geometry.coordinates, width, height), {
@@ -273,7 +275,7 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
     });
     if (visible.building) {
       project.buildings.forEach((building) => {
-        if (!supportsBuildingUnits(building) || !visible.building[building.type]) return;
+        if (!supportsBuildingUnits(building) || !(isSystemCrimePlace(building) ? visible.systemCrime : visible.building[building.type])) return;
         building.units?.filter((unit) => visibleEntranceUnit?.buildingId === building.id && visibleEntranceUnit.unitId === unit.id).forEach((unit) => {
           if (unit.geometry) L.polygon(polygonPositions(unit.geometry.coordinates, width, height), { color: "#FFFFFF", weight: 3, fillColor: "#FFFFFF", fillOpacity: 0.2, dashArray: "6 4", interactive: false, pmIgnore: true }).addTo(layers);
           unit.entrances.forEach((entrance, entranceIndex) => {

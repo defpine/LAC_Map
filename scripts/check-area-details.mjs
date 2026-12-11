@@ -8,6 +8,7 @@ async function load(path) {
 const schemas = await load('src/domain/schemas.ts');
 const { buildingDetails } = await load('src/domain/buildingDetails.ts');
 const { supportsBuildingUnits } = await load('src/domain/buildingUnits.ts');
+const { isSystemCrimePlace } = await load('src/domain/buildingVisibility.ts');
 const geometry = { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] };
 const area = { id: 'area', name: '이름', description: '설명', bannerRef: 'image_000001', geometry };
 const geography = schemas.geographyFileSchema.parse({ terrain: [{ ...area, type: 'mountain' }], zones: [{ ...area, type: 'safe_zone' }], roads: [] });
@@ -23,4 +24,8 @@ const roundTrip = schemas.buildingsFileSchema.parse(JSON.parse(JSON.stringify({ 
 assert.equal(supportsBuildingUnits(roundTrip), true);
 assert.deepEqual(roundTrip.units, burglary.units);
 assert.equal(supportsBuildingUnits(building), false);
+assert.equal(isSystemCrimePlace(burglary), true);
+assert.equal(isSystemCrimePlace({ type: 'shop', isBurglaryTarget: true }), true);
+assert.equal(isSystemCrimePlace({ type: 'shop' }), false);
+assert.equal(isSystemCrimePlace({ type: 'institution', isBurglaryTarget: true }), false);
 console.log('Area photo, description and linked detail checks passed.');
