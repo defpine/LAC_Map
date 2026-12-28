@@ -35,6 +35,7 @@ export async function loadMapProject(root: FileSystemDirectoryHandle): Promise<M
     terrain: geographyData.terrain,
     zones: geographyData.zones,
     roads: geographyData.roads,
+    tunnels: geographyData.tunnels,
     buildings: buildingsData.buildings,
     markers: [],
     institutions: institutionsData.institutions,

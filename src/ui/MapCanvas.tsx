@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { buildingColors, markerColors, roadStyles, terrainColors, zoneColors } from "../domain/theme";
-import type { Building, MapMarker, MapProject, Road, Terrain, Zone } from "../domain/types";
+import { buildingColors, markerColors, roadStyles, terrainColors, tunnelStyle, zoneColors } from "../domain/theme";
+import type { Building, MapMarker, MapProject, Road, Terrain, Tunnel, TunnelEnd, Zone } from "../domain/types";
 import { polygonLabelPoint } from "../domain/polygonLabelPoint";
 import { supportsBuildingUnits } from "../domain/buildingUnits";
+import { tunnelGroup, tunnelGroupId } from "../domain/tunnelGroups";
 import { isSystemCrimePlace } from "../domain/buildingVisibility";
 
 export type SelectedFeature =
   | { kind: "terrain"; feature: Terrain }
   | { kind: "zone"; feature: Zone }
   | { kind: "road"; feature: Road }
+  | { kind: "tunnel"; feature: Tunnel; entrance?: TunnelEnd }
   | { kind: "building"; feature: Building }
   | { kind: "marker"; feature: MapMarker };
 
@@ -17,19 +19,22 @@ export type Visibility = {
   terrain: Record<Terrain["type"], boolean>;
   zone: boolean;
   road: boolean;
+  tunnel: boolean;
   name: boolean;
   postalCode: boolean;
   systemCrime: boolean;
   building: Record<Building["type"], boolean>;
   marker: Record<MapMarker["type"], boolean>;
 };
-export type DrawKind = "marker" | "building" | "terrain" | "zone" | "road" | "entrance" | "unitArea";
+export type DrawKind = "marker" | "building" | "terrain" | "zone" | "road" | "tunnel" | "entrance" | "unitArea";
 export type DrawnGeometry =
   | { type: "Point"; coordinates: readonly [number, number] }
   | { type: "LineString"; coordinates: readonly (readonly [number, number])[] }
   | { type: "Polygon"; coordinates: readonly (readonly (readonly [number, number])[])[] };
 
-type EditableLayer = L.Layer & { pm: { enable(options?: { allowSelfIntersection?: boolean; removeLayerBelowMinVertexCount?: boolean; draggable?: boolean }): void; disable(): void } };
+type EditableLayer = L.Layer & { pm: { enable(options?: L.PM.EditModeOptions): void; disable(): void } };
+
+const tunnelSnapOptions = { snappable: true, snapDistance: 18, snapVertex: true, snapSegment: false };
 
 type Props = {
   project: MapProject;
@@ -59,6 +64,8 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
   const layersRef = useRef<L.LayerGroup | null>(null);
   const activeEditLayerRef = useRef<EditableLayer | null>(null);
   const drawKindRef = useRef<DrawKind | null>(drawKind);
+  const tunnelsRef = useRef(project.tunnels);
+  tunnelsRef.current = project.tunnels;
   const [zoom, setZoom] = useState(-8);
   // Postal labels are useful only after the map has enough room to avoid
   // overlapping every building. This is roughly four times past a full-map view.
@@ -86,7 +93,9 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
       map.setView([y * height, x * width], Math.max(map.getZoom(), -0.5));
       return;
     }
-    const positions = geometry.type === "LineString"
+    const positions = focusTarget.kind === "tunnel"
+      ? tunnelGroup(tunnelsRef.current, focusTarget.feature).members.flatMap(item => linePositions(item.geometry.coordinates, width, height))
+      : geometry.type === "LineString"
       ? linePositions(geometry.coordinates, width, height)
       : polygonPositions(geometry.coordinates, width, height).flat();
     map.fitBounds(L.latLngBounds(positions), { padding: [70, 70], maxZoom: -0.5 });
@@ -155,14 +164,17 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
     if (!map || !editorMode) return;
     map.pm.disableDraw();
     if (!drawKind) return;
-    const shape = ({ marker: "Marker", entrance: "Marker", unitArea: "Polygon", building: "Polygon", terrain: "Polygon", zone: "Polygon", road: "Line" } as const)[drawKind];
+    const shape = ({ marker: "Marker", entrance: "Marker", unitArea: "Polygon", building: "Polygon", terrain: "Polygon", zone: "Polygon", road: "Line", tunnel: "Line" } as const)[drawKind];
     const create = (event: { layer: L.Layer }) => {
-      const geometry = normalizedGeometry(event.layer, project.image.width, project.image.height);
+      const geometry = normalizedGeometry(event.layer, project.image.width, project.image.height, drawKind === "tunnel");
       event.layer.remove();
       if (geometry) onDrawn(drawKind, geometry);
     };
     map.once("pm:create", create);
-    map.pm.enableDraw(shape, { finishOn: "dblclick", snappable: false, continueDrawing: false, allowSelfIntersection: false });
+    map.pm.enableDraw(shape, {
+      finishOn: "dblclick", continueDrawing: false, allowSelfIntersection: false,
+      ...(drawKind === "tunnel" ? tunnelSnapOptions : { snappable: false }),
+    });
     return () => {
       map.off("pm:create", create);
       map.pm.disableDraw();
@@ -177,6 +189,10 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
     activeEditLayerRef.current?.pm.disable();
     activeEditLayerRef.current = null;
     const { width, height } = project.image;
+    const snappingTunnel = editorMode && (drawKind === "tunnel" || (!drawKind && selection?.kind === "tunnel"));
+    map.eachLayer(layer => {
+      if (layer instanceof L.ImageOverlay) layer.options.snapIgnore = snappingTunnel || undefined;
+    });
     const nameLabels: { position: L.LatLng; name: string; kind: "zone" | "terrain" | "building"; terrainType?: "mountain" | "beach" | "lake"; withPostalCode: boolean; priority: number }[] = [];
     const labelPosition = (feature: Zone | Terrain | Building) => {
       const [x, y] = polygonLabelPoint(feature.geometry);
@@ -191,17 +207,21 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
       nameLabels.push({ position: labelPosition(feature), name, kind, terrainType, withPostalCode, priority });
     };
     const isSelected = (kind: SelectedFeature["kind"], id: string) => selection?.kind === kind && selection.feature.id === id;
-    const enableGeometryEdit = (layer: EditableLayer) => {
+    const enableGeometryEdit = (layer: EditableLayer, kind: SelectedFeature["kind"]) => {
       if (!editorMode || drawKind) return;
       if (activeEditLayerRef.current && activeEditLayerRef.current !== layer) activeEditLayerRef.current.pm.disable();
       activeEditLayerRef.current = layer;
-      layer.pm.enable({ allowSelfIntersection: false, removeLayerBelowMinVertexCount: false, draggable: true });
+      layer.pm.enable({
+        allowSelfIntersection: false, removeLayerBelowMinVertexCount: false, draggable: true,
+        ...(kind === "tunnel" ? tunnelSnapOptions : {}),
+      });
     };
     const persistGeometry = (kind: SelectedFeature["kind"], id: string, layer: L.Layer) => {
-      const geometry = normalizedGeometry(layer, width, height);
+      const geometry = normalizedGeometry(layer, width, height, kind === "tunnel");
       if (geometry) onGeometryEdited(kind, id, geometry);
     };
-    const bindFeatureLayer = <T extends Terrain | Zone | Road | Building | MapMarker>(layer: EditableLayer, kind: SelectedFeature["kind"], feature: T) => {
+    const bindFeatureLayer = <T extends Terrain | Zone | Road | Tunnel | Building | MapMarker>(layer: EditableLayer, kind: SelectedFeature["kind"], feature: T) => {
+      if (snappingTunnel && kind !== "tunnel") layer.options.snapIgnore = true;
       layer.on("click", (event) => {
         if (drawKind) return;
         L.DomEvent.stopPropagation(event);
@@ -209,7 +229,7 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
       });
       layer.on("pm:edit", () => persistGeometry(kind, feature.id, layer));
       if (kind === "marker") layer.on("pm:dragend", () => persistGeometry(kind, feature.id, layer));
-      if (selection?.kind === kind && selection.feature.id === feature.id) enableGeometryEdit(layer);
+      if (selection?.kind === kind && selection.feature.id === feature.id) enableGeometryEdit(layer, kind);
       return layer;
     };
 
@@ -257,9 +277,32 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
         bindFeatureLayer(buildingLayer as EditableLayer, "building", feature);
         collectName("building", feature);
         if (visible.postalCode && zoom >= postalCodeMinZoom && feature.postalCode) {
-          L.marker(labelPosition(feature), { icon: postalCodeIcon(feature.postalCode), interactive: false, keyboard: false }).addTo(layers);
+          L.marker(labelPosition(feature), { icon: postalCodeIcon(feature.postalCode), interactive: false, keyboard: false, snapIgnore: snappingTunnel || undefined }).addTo(layers);
         }
       });
+    }
+    if (visible.tunnel) {
+      for (const feature of project.tunnels) {
+        const positions = linePositions(feature.geometry.coordinates, width, height);
+        const selected = isSelected("tunnel", feature.id);
+        const groupSelected = selection?.kind === "tunnel" && tunnelGroupId(selection.feature) === tunnelGroupId(feature);
+        const color = feature.color ?? tunnelStyle.color;
+        const layer = L.polyline(positions, {
+          color: groupSelected ? "#FFFFFF" : color, weight: Math.max(4, feature.width / 4), dashArray: "8 6",
+        }).addTo(layers);
+        bindFeatureLayer(layer as EditableLayer, "tunnel", feature);
+        for (const [end, point] of [["start", positions[0]], ["end", positions.at(-1)]] as const) {
+          if (!point || !feature.entrances?.[end]) continue;
+          const dot = L.circleMarker(point, {
+            radius: 6, color: "#FFFFFF", weight: 2, fillColor: color, fillOpacity: 1,
+            interactive: !drawKind && !(editorMode && selected), pmIgnore: true,
+          }).addTo(layers);
+          dot.on("click", event => {
+            L.DomEvent.stopPropagation(event);
+            onSelect({ kind: "tunnel", feature, entrance: end });
+          });
+        }
+      }
     }
     const occupiedLabels: { left: number; right: number; top: number; bottom: number }[] = [];
     nameLabels.sort((a, b) => a.priority - b.priority).forEach((label) => {
@@ -280,7 +323,7 @@ export function MapCanvas({ project, visible, selection, focusTarget, onSelect, 
           if (unit.geometry) L.polygon(polygonPositions(unit.geometry.coordinates, width, height), { color: "#FFFFFF", weight: 3, fillColor: "#FFFFFF", fillOpacity: 0.2, dashArray: "6 4", interactive: false, pmIgnore: true }).addTo(layers);
           unit.entrances.forEach((entrance, entranceIndex) => {
           const [x, y] = entrance.coordinates;
-          const entranceMarker = L.marker([y * height, x * width], { icon: entranceIcon(unit.houseNumber), draggable: editorMode, keyboard: true });
+          const entranceMarker = L.marker([y * height, x * width], { icon: entranceIcon(unit.houseNumber), draggable: editorMode, keyboard: true, snapIgnore: snappingTunnel || undefined });
           entranceMarker.on("dragend", () => {
             const geometry = normalizedGeometry(entranceMarker, width, height);
             if (geometry?.type === "Point") onEntranceMoved(building.id, unit.id, entranceIndex, geometry);
@@ -343,8 +386,8 @@ class ProjectTileLayer extends L.GridLayer {
   }
 }
 
-function normalizedGeometry(layer: L.Layer, width: number, height: number): DrawnGeometry | null {
-  const feature = (layer as L.Layer & { toGeoJSON(): { geometry?: { type: string; coordinates: unknown } } }).toGeoJSON();
+function normalizedGeometry(layer: L.Layer, width: number, height: number, fullPrecision = false): DrawnGeometry | null {
+  const feature = (layer as L.Layer & { toGeoJSON(precision?: number | false): { geometry?: { type: string; coordinates: unknown } } }).toGeoJSON(fullPrecision ? false : undefined);
   const geometry = feature.geometry;
   if (!geometry) return null;
   const normalize = ([x, y]: [number, number]): readonly [number, number] => [x / width, y / height] as const;

@@ -4,6 +4,7 @@ export const shopTypes = ["clothing", "convenience", "restaurant", "bar", "club"
 const position = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 const pointGeometry = z.object({ type: z.literal("Point"), coordinates: position });
 const lineGeometry = z.object({ type: z.literal("LineString"), coordinates: z.array(position).min(2) });
+const tunnelEntrance = z.object({ description: z.string().optional(), photoRef: z.string().optional() });
 const polygonGeometry = z.object({ type: z.literal("Polygon"), coordinates: z.array(z.array(position).min(4)).min(1) });
 const customFields = z.array(z.object({ label: z.string(), value: z.string() })).optional();
 const location = z.discriminatedUnion("type", [z.object({ type: z.literal("building"), buildingRef: z.string() }), z.object({ type: z.literal("free_text"), text: z.string() })]).optional();
@@ -25,6 +26,12 @@ export const geographyFileSchema = z.object({
   terrain: z.array(z.object({ id: z.string(), type: z.enum(["mountain", "beach", "lake", "city"]), name: z.string().optional(), description: z.string().optional(), bannerRef: z.string().optional(), geometry: polygonGeometry }).passthrough()),
   zones: z.array(z.object({ id: z.string(), type: z.enum(["jurisdiction", "safe_zone", "pvp_zone"]), name: z.string().optional(), description: z.string().optional(), bannerRef: z.string().optional(), geometry: polygonGeometry }).passthrough()),
   roads: z.array(z.object({ id: z.string(), type: z.enum(["highway", "expressway", "national_road"]), name: z.string().optional(), width: z.number().int().min(4).max(100), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(), geometry: lineGeometry }).passthrough()),
+  tunnels: z.array(z.object({
+    id: z.string(), type: z.literal("tunnel"), name: z.string().optional(), width: z.number().int().min(4).max(100),
+    groupId: z.string().min(1).optional(),
+    color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(), geometry: lineGeometry,
+    entrances: z.object({ start: tunnelEntrance.optional(), end: tunnelEntrance.optional() }).optional(),
+  })).default([]),
 });
 
 export const buildingsFileSchema = z.object({

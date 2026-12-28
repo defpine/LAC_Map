@@ -5,7 +5,7 @@ type PendingWrite = { name: string; text: string };
 export async function saveProjectData(root: FileSystemDirectoryHandle, project: MapProject): Promise<void> {
   const data = await root.getDirectoryHandle("Data");
   const writes: PendingWrite[] = [
-    { name: "geography.json", text: json({ terrain: project.terrain, zones: project.zones, roads: project.roads }) },
+    { name: "geography.json", text: json({ terrain: project.terrain, zones: project.zones, roads: project.roads, tunnels: project.tunnels }) },
     { name: "buildings.json", text: json({ buildings: project.buildings }) },
     { name: "institutions.json", text: json({ institutions: project.institutions }) },
     { name: "shops.json", text: json({ shops: project.shops }) },

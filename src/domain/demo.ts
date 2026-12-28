@@ -27,6 +27,7 @@ export const demoProject: MapProject = {
       geometry: { type: "Polygon", coordinates: [[[0.36, 0.45], [0.61, 0.45], [0.61, 0.68], [0.36, 0.68], [0.36, 0.45]]] },
     },
   ],
+  tunnels: [],
   roads: [
     {
       id: "road_000001",

@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { demoProject } from "../domain/demo";
 import { shopTypes } from "../domain/schemas";
-import type { Building, BuildingType, DetailLocation, Facility, FacilityType, Institution, MapMarker, MapProject, MarkerType, Npc, ResidenceUnit, Road, RoadType, Shop, ShopType, Terrain, TerrainType, Zone, ZoneType } from "../domain/types";
+import type { Building, BuildingType, DetailLocation, Facility, FacilityType, Institution, MapMarker, MapProject, MarkerType, Npc, ResidenceUnit, Road, RoadType, Shop, ShopType, Terrain, TerrainType, Tunnel, Zone, ZoneType } from "../domain/types";
 import { chooseProjectFolder, supportsProjectFolderAccess, type ProjectFolderReport, validateProjectFolder } from "../editor/fileSystem";
 import { loadMapProject } from "../editor/projectLoader";
 import { saveProjectData } from "../editor/projectSaver";
-import { buildingColors, markerColors, roadStyles, terrainColors, zoneColors } from "../domain/theme";
+import { buildingColors, markerColors, roadStyles, terrainColors, tunnelStyle, zoneColors } from "../domain/theme";
 import { MapCanvas, type DrawKind, type DrawnGeometry, type SelectedFeature, type Visibility } from "./MapCanvas";
 import { PopupBanner } from "./PopupBanner";
 import { buildingDetails } from "../domain/buildingDetails";
 import { MapFilters } from "./MapFilters";
 import { supportsBuildingUnits } from "../domain/buildingUnits";
 import { isSystemCrimePlace } from "../domain/buildingVisibility";
+
+import { TunnelEntranceDetails, tunnelEndLabels, tunnelEnds } from "./TunnelEntrances";
+import { editTunnelGeometry, removeTunnel, tunnelGroup, tunnelGroupId } from "../domain/tunnelGroups";
 
 const MAX_HISTORY_ENTRIES = 100;
 type DetailKind = "institution" | "shop" | "npc" | "facility";
@@ -23,6 +26,7 @@ export function App() {
     terrain: { mountain: true, beach: true, lake: true, city: true },
     zone: true,
     road: true,
+    tunnel: true,
     name: true,
     postalCode: true,
     systemCrime: true,
@@ -30,6 +34,9 @@ export function App() {
     marker: { institution: true, shop: true, npc: true, garage: true, landmark: true, content: true, terminal: true, gas_station: true },
   });
   const [selection, setSelection] = useState<SelectedFeature | null>(null);
+  const selectedRef = useRef(selection);
+  selectedRef.current = selection;
+  const [draftTunnelEntrances, setDraftTunnelEntrances] = useState<NonNullable<Tunnel["entrances"]>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocus, setSearchFocus] = useState<SelectedFeature | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -42,6 +49,8 @@ export function App() {
   const [redoStack, setRedoStack] = useState<MapProject[]>([]);
   const [projectRoot, setProjectRoot] = useState<FileSystemDirectoryHandle | null>(null);
   const [drawKind, setDrawKind] = useState<DrawKind | null>(null);
+  const branchFrom = useRef<string | null>(null);
+  const [mergeTunnelId, setMergeTunnelId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -215,6 +224,7 @@ export function App() {
   const updateGeometry = useCallback((kind: SelectedFeature["kind"], id: string, geometry: DrawnGeometry) => {
     commitProject((current) => {
       if (kind === "marker" && geometry.type === "Point") return { ...current, markers: current.markers.map((item) => item.id === id ? { ...item, geometry } : item) };
+      if (kind === "tunnel" && geometry.type === "LineString") return { ...current, tunnels: editTunnelGeometry(current.tunnels, id, geometry) };
       if (kind === "road" && geometry.type === "LineString") return { ...current, roads: current.roads.map((item) => item.id === id ? { ...item, geometry } : item) };
       if (kind === "building" && geometry.type === "Polygon") return { ...current, buildings: current.buildings.map((item) => item.id === id ? { ...item, geometry } : item) };
       if (kind === "terrain" && geometry.type === "Polygon") return { ...current, terrain: current.terrain.map((item) => item.id === id ? { ...item, geometry } : item) };
@@ -228,31 +238,37 @@ export function App() {
     commitProject((current) => ({ ...current, buildings: current.buildings.map((building) => building.id !== buildingId ? building : { ...building, units: building.units?.map((unit) => unit.id !== unitId ? unit : { ...unit, entrances: unit.entrances.map((entrance, index) => index === entranceIndex ? geometry : entrance) }) } ) }));
     setDirty(true);
   }, [commitProject]);
-  const selectedTitle = useMemo(() => selection ? selection.feature.name ?? selection.feature.id : "", [selection]);
+  const selectedTunnelGroup = selection?.kind === "tunnel" ? tunnelGroup(project.tunnels, selection.feature) : null;
+  const selectedTitle = selectedTunnelGroup?.main.name ?? selection?.feature.name ?? selection?.feature.id ?? "";
   const linkedSelectionDetails = useMemo(() => selection?.kind === "building" ? buildingDetails(project, selection.feature) : [], [project, selection]);
   const linkedSelectionDetail = linkedSelectionDetails[0];
   const saveStateLabel = dirty ? (projectRoot ? "저장되지 않은 변경사항" : "변경사항 있음 · 폴더 연결 필요") : "미저장 변경 없음";
   const canSave = editorMode && dirty && projectRoot !== null && !saving;
   useEffect(() => {
-    setDraftName(selection?.feature.name ?? "");
-    setDraftAreaDescription(selection && selection.kind !== "road" && selection.kind !== "marker" ? selection.feature.description ?? "" : "");
+    setDraftName(selection?.kind === "tunnel" ? tunnelGroup(projectRef.current.tunnels, selection.feature).main.name ?? "" : selection?.feature.name ?? "");
+    setMergeTunnelId("");
+    setDraftAreaDescription(selection && selection.kind !== "road" && selection.kind !== "tunnel" && selection.kind !== "marker" ? selection.feature.description ?? "" : "");
     setDraftType(selection?.feature.type ?? "");
-    setDraftRoadWidth(selection?.kind === "road" ? String(selection.feature.width) : "16");
-    setDraftRoadColor(selection?.kind === "road" ? selection.feature.color ?? "" : "");
+    setDraftRoadWidth((selection?.kind === "road" || selection?.kind === "tunnel") ? String(selection.feature.width) : "16");
+    setDraftRoadColor((selection?.kind === "road" || selection?.kind === "tunnel") ? selection.feature.color ?? "" : "");
     setDraftMarkerSize(selection?.kind === "marker" ? String(selection.feature.size ?? 24) : "24");
     setDraftMarkerColor(selection?.kind === "marker" ? selection.feature.color ?? "" : "");
     setDraftMarkerShopType(selection?.kind === "marker" ? selection.feature.shopType ?? "clothing" : "clothing");
+    setDraftTunnelEntrances(selection?.kind === "tunnel" ? selection.feature.entrances ?? {} : {});
     setDraftBurglary(selection?.kind === "building" && Boolean(selection.feature.isBurglaryTarget));
     setDraftPurchasable(selection?.kind === "building" && Boolean(selection.feature.isPurchasable));
     setDraftPostalCode(selection?.kind === "building" ? selection.feature.postalCode ?? "" : "");
     setDraftIconRef(selection?.kind === "building" || selection?.kind === "marker" ? selection.feature.iconRef ?? "" : "");
-    setDraftBannerRef(selection && selection.kind !== "road" ? selection.feature.bannerRef ?? "" : "");
+    setDraftBannerRef(selection && selection.kind !== "road" && selection.kind !== "tunnel" ? selection.feature.bannerRef ?? "" : "");
     setDeleteConfirm(false);
   }, [selection]);
   useEffect(() => {
     if (selection?.kind !== "building" || selection.feature.id !== visibleEntranceUnit?.buildingId) setVisibleEntranceUnit(null);
   }, [selection?.kind, selection?.feature.id, visibleEntranceUnit?.buildingId]);
   const createFeature = useCallback((kind: DrawKind, geometry: DrawnGeometry) => {
+    if (kind === "tunnel" && geometry.type === "LineString") {
+      setVisibility(current => ({ ...current, tunnel: true }));
+    }
     if (kind === "unitArea" && geometry.type === "Polygon" && entranceTarget) {
       const currentBuilding = projectRef.current.buildings.find((building) => building.id === entranceTarget.buildingId);
       if (!currentBuilding) return;
@@ -300,6 +316,20 @@ export function App() {
         setSelection({ kind: "zone", feature });
         return { ...current, zones: [...current.zones, feature] };
       }
+      if (kind === "tunnel" && geometry.type === "LineString") {
+        const parent = current.tunnels.find(item => item.id === branchFrom.current);
+        const feature: Tunnel = {
+          id: nextId(current.tunnels, "tunnel"),
+          type: "tunnel",
+          name: parent ? undefined : "새 지하 통로",
+          groupId: parent ? tunnelGroupId(parent) : undefined,
+          width: parent?.width ?? tunnelStyle.width,
+          color: parent?.color,
+          geometry,
+        };
+        setSelection({ kind: "tunnel", feature });
+        return { ...current, tunnels: [...current.tunnels, feature] };
+      }
       if (kind === "road" && geometry.type === "LineString") {
         const feature: Road = { id: nextId(current.roads, "road"), type: "national_road", name: "새 도로", width: 16, geometry };
         setSelection({ kind: "road", feature });
@@ -307,14 +337,18 @@ export function App() {
       }
       return current;
     });
+    branchFrom.current = null;
     setDirty(true);
     setDrawKind(null);
   }, [commitProject, entranceTarget]);
   const connectFolder = async () => {
     setFolderError(null);
+    setFolderReport(null);
     setConnecting(true);
+    let folderSelected = false;
     try {
       const root = await chooseProjectFolder();
+      folderSelected = true;
       const report = await validateProjectFolder(root);
       setFolderReport(report);
       if (report.errors.length === 0) {
@@ -323,7 +357,10 @@ export function App() {
         setDirty(false);
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (!folderSelected && error instanceof DOMException && ["AbortError", "NotAllowedError", "SecurityError"].includes(error.name)) {
+        setFolderError("폴더가 연결되지 않았습니다. 시스템 파일 안내가 뜨면 Data, Assets, Backup이 들어 있는 FiveM_LAC 폴더를 직접 선택하세요. 그 폴더도 막히면 문서 폴더 아래에 프로젝트 폴더를 통째로 복사한 뒤 복사본을 선택하세요.");
+        return;
+      }
       setFolderError(error instanceof Error ? error.message : "프로젝트 폴더에 연결하지 못했습니다.");
     } finally {
       setConnecting(false);
@@ -363,6 +400,20 @@ export function App() {
       const feature: Zone = { ...selection.feature, name, type: draftType as ZoneType, description: draftAreaDescription.trim() || undefined, bannerRef: draftBannerRef || undefined };
       commitProject((current) => ({ ...current, zones: current.zones.map((item) => item.id === feature.id ? feature : item) }));
       setSelection({ kind: "zone", feature });
+    } else if (selection.kind === "tunnel") {
+      const color = isHexColor(draftRoadColor) ? draftRoadColor.toUpperCase() : undefined;
+      const main = tunnelGroup(project.tunnels, selection.feature).main;
+      const feature: Tunnel = { ...selection.feature, width: clampInteger(draftRoadWidth, 4, 100, selection.feature.width), color, entrances: draftTunnelEntrances };
+      if (feature.id === main.id) feature.name = name;
+      commitProject(current => ({
+        ...current,
+        tunnels: current.tunnels.map(item => {
+          if (item.id === feature.id) return feature;
+          if (item.id === main.id) return { ...item, name };
+          return item;
+        }),
+      }));
+      setSelection({ ...selection, feature });
     } else if (selection.kind === "road") {
       const color = isHexColor(draftRoadColor) ? draftRoadColor.toUpperCase() : undefined;
       const feature: Road = { ...selection.feature, name, type: draftType as RoadType, width: clampInteger(draftRoadWidth, 4, 100, selection.feature.width), color };
@@ -382,7 +433,7 @@ export function App() {
     }
     setDirty(true);
   };
-  const registerIcon = async (file: File, purpose: "icon" | "banner" = "icon") => {
+  const registerIcon = async (file: File, purpose: "icon" | "banner" = "icon", onRegistered: (id: string) => void = purpose === "banner" ? setDraftBannerRef : setDraftIconRef) => {
     try {
       if (!projectRoot) throw new Error("이미지를 등록하려면 먼저 프로젝트 폴더를 연결하세요.");
       if (file.size === 0 || file.size > 10 * 1024 * 1024) throw new Error("이미지는 10MB 이하의 비어 있지 않은 파일이어야 합니다.");
@@ -399,12 +450,12 @@ export function App() {
       const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
       const current = projectRef.current;
       const duplicate = current.icons?.find((icon) => icon.sha256 === hash);
-      if (duplicate) { if (purpose === "banner") setDraftBannerRef(duplicate.id); else setDraftIconRef(duplicate.id); return; }
+      if (duplicate) { onRegistered(duplicate.id); return; }
       const id = nextId(current.icons ?? [], "image");
       const format = png ? "png" : jpg ? "jpg" : "webp";
       const icon = { id, originalFileName: file.name, filePath: `Assets/images/${purpose === "banner" ? "banners" : "icons"}/${id}.${format}`, format, fileSize: file.size, sha256: hash, url: URL.createObjectURL(file), pendingFile: file } as const;
       commitProject((value) => ({ ...value, icons: [...(value.icons ?? []), icon] }));
-      if (purpose === "banner") setDraftBannerRef(id); else setDraftIconRef(id);
+      onRegistered(id);
       setDirty(true);
     } catch (error) { setFolderError(error instanceof Error ? error.message : "아이콘을 등록하지 못했습니다."); }
   };
@@ -413,6 +464,18 @@ export function App() {
     commitProject((current) => removeFeature(current, selection.kind, selection.feature.id));
     setSelection(null);
     setDeleteConfirm(false);
+    setDirty(true);
+  };
+  const mergeTunnels = (tunnel: Tunnel) => {
+    const target = project.tunnels.find(item => item.id === mergeTunnelId);
+    const groupId = tunnelGroupId(tunnel);
+    if (!target || tunnelGroupId(target) === groupId) return;
+    const targetGroup = tunnelGroupId(target);
+    commitProject(current => ({
+      ...current,
+      tunnels: current.tunnels.map(item => tunnelGroupId(item) === targetGroup ? { ...item, groupId } : item),
+    }));
+    setMergeTunnelId("");
     setDirty(true);
   };
   const addResidenceUnit = (building: Building) => {
@@ -473,7 +536,8 @@ export function App() {
             <MapFilters visible={visibility} setVisible={setVisibility} />
             {editorMode && <div className="add-menu">
               <p>객체 추가</p>
-              {(["building", "road", "terrain", "zone"] as DrawKind[]).map((kind) => <button className={drawKind === kind ? "selected" : ""} key={kind} onClick={() => setDrawKind(kind)}>{drawLabel(kind)}</button>)}
+              {(["building", "road", "tunnel", "terrain", "zone"] as DrawKind[]).map((kind) => <button className={drawKind === kind ? "selected" : ""} key={kind} onClick={() => { branchFrom.current = null; setDrawKind(kind); }}>{drawLabel(kind)}</button>)}
+              {drawKind === "tunnel" && <p>기존 통로의 꼭짓점 가까이에서 클릭하면 점이 붙습니다. 마지막 점을 두 번 눌러 완성하세요.</p>}
             </div>}
           </div>}
         </aside>
@@ -481,27 +545,28 @@ export function App() {
           <MapCanvas project={project} visible={visibility} selection={selection} focusTarget={searchFocus} onSelect={onSelect} drawKind={editorMode ? drawKind : null} onDrawn={createFeature} editorMode={editorMode} onGeometryEdited={updateGeometry} onEntranceMoved={updateEntrance} visibleEntranceUnit={visibleEntranceUnit} />
           <div className="map-search">
             <input aria-label="지도 검색" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="이름 · ID · 우편번호 검색" />
-            {searchQuery.trim() && <div className="search-results">{searchResults.length > 0 ? searchResults.map((result) => <button type="button" key={`${result.kind}-${result.feature.id}`} onClick={() => { if (result.kind === "building" && isSystemCrimePlace(result.feature)) setVisibility(current => ({ ...current, systemCrime: true })); setSelection(result); setSearchFocus(result); setSearchQuery(""); }}><strong>{result.feature.name || (editorMode ? result.feature.id : "이름 없음")}</strong><small>{kindLabel(result.kind, result.feature.type)}{editorMode ? ` · ${result.feature.id}` : ""}{result.kind === "building" && result.feature.postalCode ? ` · ${result.feature.postalCode}` : ""}</small></button>) : <p>일치하는 객체가 없습니다.</p>}</div>}
+            {searchQuery.trim() && <div className="search-results">{searchResults.length > 0 ? searchResults.map((result) => <button type="button" key={`${result.kind}-${result.feature.id}`} onClick={() => { if (result.kind === "tunnel") setVisibility(current => ({ ...current, tunnel: true })); if (result.kind === "building" && isSystemCrimePlace(result.feature)) setVisibility(current => ({ ...current, systemCrime: true })); setSelection(result); setSearchFocus(result); setSearchQuery(""); }}><strong>{result.feature.name || (editorMode ? result.feature.id : "이름 없음")}</strong><small>{kindLabel(result.kind, result.feature.type)}{editorMode ? ` · ${result.feature.id}` : ""}{result.kind === "building" && result.feature.postalCode ? ` · ${result.feature.postalCode}` : ""}</small></button>) : <p>일치하는 객체가 없습니다.</p>}</div>}
           </div>
           <MapLegend open={legendOpen} onToggle={() => setLegendOpen((open) => !open)} />
           {selection && <aside className="detail-card" role="dialog" aria-label="선택한 객체 정보">
-            {selection.kind !== "road" && <PopupBanner url={project.icons?.find((image) => image.id === selection.feature.bannerRef)?.url} />}
+            {selection.kind !== "road" && selection.kind !== "tunnel" && <PopupBanner url={project.icons?.find((image) => image.id === selection.feature.bannerRef)?.url} />}
             <button className="detail-close" onClick={() => setSelection(null)} aria-label="닫기">×</button>
             <div className={`feature-chip ${selection.kind}`} style={{ backgroundColor: featureChipColor(selection) }}>{(selection.kind === "building" || selection.kind === "marker") && (() => { const icon = project.icons?.find((item) => item.id === selection.feature.iconRef); return icon?.url ? <img className="feature-icon-image" src={icon.url} alt="" onError={(event) => { event.currentTarget.hidden = true; }} /> : null; })()}</div>
             <p className="eyebrow">{kindLabel(selection.kind, selection.feature.type)}{!editorMode && linkedSelectionDetail && selection.kind === "marker" && selection.feature.type === "shop" ? ` · ${detailTypeLabel(linkedSelectionDetail.type)}` : ""}</p>
-            <h2>{editorMode ? selectedTitle : linkedSelectionDetail?.name || selection.feature.name || "이름 없음"}</h2>
-            {!editorMode && selection.kind !== "road" && selection.kind !== "marker" && selection.feature.description && <p>{selection.feature.description}</p>}
+            <h2>{editorMode ? selectedTitle : linkedSelectionDetail?.name || selectedTunnelGroup?.main.name || selection.feature.name || "이름 없음"}</h2>
+            {!editorMode && selection.kind !== "road" && selection.kind !== "tunnel" && selection.kind !== "marker" && selection.feature.description && <p>{selection.feature.description}</p>}
             {editorMode && <p className="feature-id">{selection.feature.id}</p>}
             {!editorMode && selection.kind === "building" && supportsBuildingUnits(selection.feature) && <ViewerResidenceUnits building={selection.feature} activeUnitId={visibleEntranceUnit?.buildingId === selection.feature.id ? visibleEntranceUnit.unitId : null} onSelectUnit={(unitId) => setVisibleEntranceUnit((current) => current?.buildingId === selection.feature.id && current.unitId === unitId ? null : { buildingId: selection.feature.id, unitId })} />}
             {!editorMode && selection.kind === "building" && <ViewerBuildingInfo building={selection.feature} />}
             {!editorMode && linkedSelectionDetails.map(detail => <DetailPopupContent key={detail.id} detail={detail} />)}
             {editorMode && !drawKind && <p className="geometry-hint">{selection.kind === "marker" ? "마커를 끌어 위치를 바꿀 수 있습니다." : "표시된 꼭짓점을 끌거나 눌러 경계를 편집할 수 있습니다."}</p>}
             {editorMode && drawKind === "unitArea" && <p className="geometry-hint">지도에서 영역의 꼭짓점을 차례로 클릭하고 마지막 점을 두 번 눌러 완성하세요. <button type="button" onClick={() => { setDrawKind(null); setEntranceTarget(null); }}>그리기 취소</button></p>}
-            {selection.kind === "road" && <p>폭: {selection.feature.width}px</p>}
+            {(selection.kind === "road" || selection.kind === "tunnel") && <p>폭: {selection.feature.width}px</p>}
+            {!editorMode && selection.kind === "tunnel" && selectedTunnelGroup && <TunnelEntranceDetails tunnels={selectedTunnelGroup.members} icons={project.icons ?? []} selectedEnd={selection.entrance ? { tunnelId: selection.feature.id, end: selection.entrance } : undefined} />}
             {editorMode && <div className="inspector-fields">
               <label>이름<input value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder="이름 없음" /></label>
-              {selection.kind !== "road" && selection.kind !== "marker" && <label>설명<textarea value={draftAreaDescription} onChange={(event) => setDraftAreaDescription(event.target.value)} placeholder="영역에 대한 설명" /></label>}
-              <label>종류<select value={draftType} onChange={(event) => setDraftType(event.target.value)}>{!typeOptions(selection.kind).some(option => option.value === draftType) && <option value={draftType} disabled>기존 유형 ({draftType})</option>}{typeOptions(selection.kind).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              {selection.kind !== "road" && selection.kind !== "tunnel" && selection.kind !== "marker" && <label>설명<textarea value={draftAreaDescription} onChange={(event) => setDraftAreaDescription(event.target.value)} placeholder="영역에 대한 설명" /></label>}
+              {selection.kind !== "tunnel" && <label>종류<select value={draftType} onChange={(event) => setDraftType(event.target.value)}>{!typeOptions(selection.kind).some(option => option.value === draftType) && <option value={draftType} disabled>기존 유형 ({draftType})</option>}{typeOptions(selection.kind).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
               {selection.kind === "road" && <>
                 <label>기본 폭 (4–100)<input type="number" min="4" max="100" value={draftRoadWidth} onChange={(event) => setDraftRoadWidth(event.target.value)} /></label>
                 <label>사용자 색상 (선택)<input value={draftRoadColor} onChange={(event) => setDraftRoadColor(event.target.value)} placeholder="#RRGGBB · 비워두면 종류 기본색" /></label>
@@ -517,7 +582,53 @@ export function App() {
                 <label>사용자 색상 (선택)<input value={draftMarkerColor} onChange={(event) => setDraftMarkerColor(event.target.value)} placeholder="#RRGGBB · 비워두면 종류 기본색" /></label>
               </>}
               {(selection.kind === "building" || selection.kind === "marker") && <><label>전용 아이콘<select value={draftIconRef} onChange={(event) => setDraftIconRef(event.target.value)}><option value="">없음 · 기본 색상 사용</option>{(project.icons ?? []).map((icon) => <option key={icon.id} value={icon.id}>{icon.originalFileName}</option>)}</select></label><label>아이콘 이미지 등록<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void registerIcon(file); }} /></label><small>PNG, JPG, WebP · 최대 10MB · 애니메이션 제외</small></>}
-              {selection.kind !== "road" && <><label>미리보기 배너<select value={draftBannerRef} onChange={(event) => setDraftBannerRef(event.target.value)}><option value="">없음</option>{(project.icons ?? []).map((image) => <option key={image.id} value={image.id}>{image.originalFileName}</option>)}</select></label><label>배너 이미지 등록<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void registerIcon(file, "banner"); }} /></label><small>권장 800 × 450px · 16:9 · PNG, JPG, WebP · 최대 10MB</small></>}
+              {selection.kind !== "road" && selection.kind !== "tunnel" && <><label>미리보기 배너<select value={draftBannerRef} onChange={(event) => setDraftBannerRef(event.target.value)}><option value="">없음</option>{(project.icons ?? []).map((image) => <option key={image.id} value={image.id}>{image.originalFileName}</option>)}</select></label><label>배너 이미지 등록<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void registerIcon(file, "banner"); }} /></label><small>권장 800 × 450px · 16:9 · PNG, JPG, WebP · 최대 10MB</small></>}
+              {selection.kind === "tunnel" && <>
+                {!drawKind && <button type="button" className="subtle-button" onClick={() => {
+                  branchFrom.current = selection.feature.id;
+                  setVisibility(current => ({ ...current, tunnel: true }));
+                  setDrawKind("tunnel");
+                }}>갈래 그리기</button>}
+                {selectedTunnelGroup && <p>이 통로의 구간 {selectedTunnelGroup.members.length}개</p>}
+                <label>묶을 통로<select value={mergeTunnelId} onChange={event => setMergeTunnelId(event.target.value)}>
+                  <option value="">선택</option>
+                  {project.tunnels.filter(item => item.id === tunnelGroupId(item) && item.id !== tunnelGroupId(selection.feature))
+                    .map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+                </select></label>
+                <button type="button" className="subtle-button" disabled={!mergeTunnelId || !!drawKind} onClick={() => mergeTunnels(selection.feature)}>이 통로에 묶기</button>
+                <label>폭 (px)<input type="number" min="4" max="100" value={draftRoadWidth} onChange={event => setDraftRoadWidth(event.target.value)} /></label>
+                <label>선 색상<input type="color" value={isHexColor(draftRoadColor) ? draftRoadColor : tunnelStyle.color} onChange={event => setDraftRoadColor(event.target.value)} /></label>
+                {tunnelEnds.map(end => {
+                  const entrance = draftTunnelEntrances[end];
+                  const tunnelId = selection.feature.id;
+                  return <fieldset className="tunnel-entrance-editor" key={end}>
+                    <legend>{tunnelEndLabels[end]}</legend>
+                    <label><input type="checkbox" checked={Boolean(entrance)} onChange={event => {
+                      const enabled = event.target.checked;
+                      setDraftTunnelEntrances(current => ({ ...current, [end]: enabled ? {} : undefined }));
+                    }} />출입구 표시</label>
+                    {entrance && <>
+                      <label>출입구 설명<textarea value={entrance.description ?? ""} onChange={event => {
+                        const description = event.target.value;
+                        setDraftTunnelEntrances(current => ({ ...current, [end]: { ...current[end], description } }));
+                      }} /></label>
+                      <label>출입구 사진<select value={entrance.photoRef ?? ""} onChange={event => {
+                        const photoRef = event.target.value || undefined;
+                        setDraftTunnelEntrances(current => ({ ...current, [end]: { ...current[end], photoRef } }));
+                      }}><option value="">없음</option>{(project.icons ?? []).map(icon => <option key={icon.id} value={icon.id}>{icon.originalFileName}</option>)}</select></label>
+                      <label>사진 등록<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) void registerIcon(file, "banner", photoRef => {
+                          if (selectedRef.current?.kind !== "tunnel" || selectedRef.current.feature.id !== tunnelId) return;
+                          setDraftTunnelEntrances(current => current[end] ? { ...current, [end]: { ...current[end], photoRef } } : current);
+                        });
+                      }} /></label>
+                      <PopupBanner url={project.icons?.find(icon => icon.id === entrance.photoRef)?.url} />
+                    </>}
+                  </fieldset>;
+                })}
+              </>}
               <div className="inspector-actions"><button className="save-property" onClick={saveSelectedProperties}>속성 Save</button><button className="delete-property" onClick={() => setDeleteConfirm(true)}>Delete</button></div>
               {selection.kind === "building" && supportsBuildingUnits(selection.feature) && <ResidenceUnitsEditor building={selection.feature} activeUnitId={visibleEntranceUnit?.buildingId === selection.feature.id ? visibleEntranceUnit.unitId : null} onSelectUnit={(unitId) => setVisibleEntranceUnit((current) => current?.buildingId === selection.feature.id && current.unitId === unitId ? null : { buildingId: selection.feature.id, unitId })} onAddUnit={addResidenceUnit} onUpdateUnit={updateResidenceUnit} onDeleteUnit={deleteResidenceUnit} onAddEntrance={(unitId) => { setVisibleEntranceUnit({ buildingId: selection.feature.id, unitId }); setEntranceTarget({ buildingId: selection.feature.id, unitId }); setDrawKind("entrance"); }} onDeleteEntrance={deleteEntrance} onDrawArea={(unitId) => { setVisibleEntranceUnit({ buildingId: selection.feature.id, unitId }); setEntranceTarget({ buildingId: selection.feature.id, unitId }); setDrawKind("unitArea"); }} onDeleteArea={deleteUnitArea} />}
             </div>}
@@ -635,6 +746,7 @@ function searchFeatures(project: MapProject, query: string): SelectedFeature[] {
   const candidates: SelectedFeature[] = [
     ...project.terrain.map((feature) => ({ kind: "terrain" as const, feature })),
     ...project.zones.map((feature) => ({ kind: "zone" as const, feature })),
+    ...project.tunnels.map(feature => ({ kind: "tunnel" as const, feature })),
     ...project.roads.map((feature) => ({ kind: "road" as const, feature })),
     ...project.buildings.map((feature) => ({ kind: "building" as const, feature })),
   ];
@@ -658,18 +770,20 @@ function nextUnitId(buildings: readonly Building[]): string {
 }
 
 function drawLabel(kind: DrawKind): string {
-  return ({ marker: "마커", entrance: "출입구", unitArea: "번지 영역", building: "건물", road: "도로", terrain: "지형", zone: "구역" })[kind];
+  return ({ marker: "마커", entrance: "출입구", unitArea: "번지 영역", building: "건물", road: "도로", tunnel: "지하 통로", terrain: "지형", zone: "구역" })[kind];
 }
 
 function removeFeature(project: MapProject, kind: SelectedFeature["kind"], id: string): MapProject {
   if (kind === "terrain") return { ...project, terrain: project.terrain.filter((feature) => feature.id !== id) };
   if (kind === "zone") return { ...project, zones: project.zones.filter((feature) => feature.id !== id) };
+  if (kind === "tunnel") return { ...project, tunnels: removeTunnel(project.tunnels, id) };
   if (kind === "road") return { ...project, roads: project.roads.filter((feature) => feature.id !== id) };
   if (kind === "building") return { ...project, buildings: project.buildings.filter((feature) => feature.id !== id) };
   return { ...project, markers: project.markers.filter((feature) => feature.id !== id) };
 }
 
-function kindLabel(kind: SelectedFeature["kind"], type: TerrainType | ZoneType | RoadType | BuildingType | MarkerType): string {
+function kindLabel(kind: SelectedFeature["kind"], type: TerrainType | ZoneType | RoadType | BuildingType | MarkerType | "tunnel"): string {
+  if (kind === "tunnel") return "지하 통로";
   const labels: Record<string, string> = { terrain: "지형", zone: "구역", road: "도로", building: "건물", marker: "마커" };
   const typeLabel = typeOptions(kind).find((option) => option.value === type)?.label ?? type;
   return `${labels[kind]} · ${typeLabel}`;
@@ -694,6 +808,7 @@ function isHexColor(value: string): boolean {
 
 function featureChipColor(selection: SelectedFeature): string {
   if (selection.kind === "marker") return selection.feature.color ?? markerColors[selection.feature.type];
+  if (selection.kind === "tunnel") return selection.feature.color ?? tunnelStyle.color;
   if (selection.kind === "road") return selection.feature.color ?? roadStyles[selection.feature.type].color;
   if (selection.kind === "terrain") return terrainColors[selection.feature.type];
   if (selection.kind === "zone") return zoneColors[selection.feature.type];

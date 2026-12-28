@@ -30,6 +30,8 @@ export const roadStyles: Record<RoadType, { color: string; width: number }> = {
   national_road: { color: "#3498DB", width: 16 },
 };
 
+export const tunnelStyle = { color: "#B392F0", width: 16 };
+
 export const buildingColors: Record<BuildingType, string> = {
   institution: "#3B82F6",
   shop: "#22C55E",

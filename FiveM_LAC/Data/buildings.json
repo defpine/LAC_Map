@@ -955,6 +955,7 @@
       "type": "content",
       "name": "낚시터 (북부)",
       "iconRef": "image_000013",
+      "description": "(AKA : 바다 낚시터)",
       "postalCode": "1106",
       "geometry": {
         "type": "Polygon",
@@ -982,14 +983,14 @@
             ]
           ]
         ]
-      },
-      "description": "(AKA : 바다 낚시터)"
+      }
     },
     {
       "id": "building_000103",
       "type": "content",
       "name": "낚시터 (중부)",
       "iconRef": "image_000013",
+      "description": "(AKA : 호수 낚시터)",
       "geometry": {
         "type": "Polygon",
         "coordinates": [
@@ -1032,8 +1033,7 @@
             ]
           ]
         ]
-      },
-      "description": "(AKA : 호수 낚시터)"
+      }
     },
     {
       "id": "building_000104",

@@ -47,6 +47,14 @@ export type Road = {
   geometry: LineGeometry;
 };
 
+export type TunnelEnd = "start" | "end";
+export type TunnelEntrance = { description?: string; photoRef?: string };
+export type Tunnel = Omit<Road, "type"> & {
+  type: "tunnel";
+  groupId?: string;
+  entrances?: Partial<Record<TunnelEnd, TunnelEntrance>>;
+};
+
 export type Building = {
   bannerRef?: string;
   description?: string;
@@ -113,6 +121,7 @@ export type MapProject = {
   terrain: Terrain[];
   zones: Zone[];
   roads: Road[];
+  tunnels: Tunnel[];
   buildings: Building[];
   markers: MapMarker[];
   institutions: Institution[];
